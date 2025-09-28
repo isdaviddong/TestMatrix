@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Matrix Rain 測試</title>
+  <!--
+    簡單樣式說明：
+    - 將 body 設為黑色背景並移除預設 margin，讓 canvas 可以填滿整個視窗
+    - .info 提供鍵盤控制提示（固定在左上角）
+  -->
+  <style>
+    /* 讓畫面填滿且不出現滾動條 */
+    html,body{height:100%;margin:0;background:#000;overflow:hidden}
+    /* canvas 使用 block 並填滿父元素 */
+    canvas{display:block;width:100%;height:100%}
+    /* 左上角的輔助文字，顯示使用說明 */
+    .info{position:fixed;left:12px;top:12px;color:#0f0;opacity:0.8;font-family:monospace;font-size:13px}
+  </style>
+</head>
+<body>
+  <!-- canvas 為主要繪圖區塊 -->
+  <canvas id="c"></canvas>
+  <!-- 操作提示（非必要） -->
+  <div class="info">Matrix Rain — 按 R 重置、按 空白 暫停/恢復</div>
+  <script>
+    // 取得 canvas 與 2D 繪圖上下文
+    const canvas = document.getElementById('c');
+    const ctx = canvas.getContext('2d');
+
+    /*
+      Config 區塊：可依需求調整以下參數
+      - fontSize: 單行字型大小（px），影響字元間距與欄數
+      - trailAlpha: 使用半透明黑覆蓋以製造殘影，值越小殘影越長
+      - speedMin / speedMax: 掉落速度範圍
+      - brightHead / midChar / dimChar: 三種亮度層的顏色（頭部、主體、尾部）
+      - chars: 基本可用字元（英數與符號）
+      - useFullwidth: 是否加入全形字元以提高密度
+    */
+    let config = {
+      fontSize: 18,
+      trailAlpha: 0.06, // 越小殘影越長
+      speedMin: 2,
+      speedMax: 9,
+      brightHead: '#b7ffb7',
+      midChar: '#39ff39',
+      dimChar: '#0b3',
+      chars: 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%^&*（）「」[]{}<>／＼｜；：，。！？—–─',
+      useFullwidth: true
+    };
+
+    // 額外加入中文字串以豐富字元集合（可自行修改或擴充）
+    const zh = '中文漢字矩陣密碼測試掉落字元';
+
+    // buildChars: 根據 config 建立最終的字元集合字串
+    function buildChars() {
+      let base = config.chars;
+      if (config.useFullwidth) {
+        // 全形英數字用來增加視覺密度
+        base += 'ＡＢＣＤＥＦＧＨＩＪＫＬＭＮＯＰＱＲＳＴＵＶＷＸＹＺ１２３４５６７８９０';
+      }
+      base += zh;
+      return base;
+    }
+
+    // 最終使用字元集合
+    let chars = buildChars();
+    // columns: 欄數（每欄一條掉落）
+    // drops: 儲存每欄的掉落狀態（位置、速度、長度）
+    let columns, drops; 
+    // running: 控制動畫是否繼續（可用空白鍵暫停）
+    let running = true;
+
+    // resize: 設定 canvas 大小為視窗大小，並呼叫 init 初始化欄位
+    function resize(){
+      canvas.width = innerWidth;
+      canvas.height = innerHeight;
+      init();
+    }
+
+    // 監聽視窗大小改變，重新計算欄數與初始位置
+    addEventListener('resize', resize);
+
+    /*
+      init(): 初始化或重設每一欄的狀態
+      - 將字型設回 ctx（確保 fillText 的大小一致）
+      - 根據畫面寬度與字型大小計算欄數
+      - drops 陣列每個物件包含：y（y 座標）、speed（掉落速度）、length（掉落串長度）
+    */
+    function init(){
+      ctx.font = config.fontSize + 'px monospace';
+      columns = Math.floor(canvas.width / config.fontSize) + 1;
+      drops = new Array(columns).fill(0).map(() => ({
+        // 初始位置設定在畫面上方某個隨機負值，使掉落看起來平滑漸進
+        y: Math.random() * canvas.height * -1,
+        speed: config.speedMin + Math.random() * (config.speedMax - config.speedMin),
+        // 每條掉落串的長度也隨機，產生視覺變化
+        length: 5 + Math.floor(Math.random() * 20)
+      }));
+    }
+
+    // randChar(): 從字元集合中隨機挑一個字元
+    function randChar(){
+      return chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+
+    /*
+      draw(): 主渲染迴圈
+      - 使用半透明黑色矩形覆蓋畫布來產生殘影效果（類似 motion blur）
+      - 對每個欄位繪製：先畫一個亮的 head，再畫長度內的中間/尾部字元
+      - 更新 y 座標，若落出畫面則隨機重置到上方
+      - 最後呼叫 requestAnimationFrame 繼續下一次渲染
+    */
+    function draw(){
+      if (!running) return;
+
+      // 以半透明黑覆蓋整個畫布以產生殘影
+      ctx.fillStyle = 'rgba(0,0,0,' + config.trailAlpha + ')';
+      ctx.fillRect(0,0,canvas.width,canvas.height);
+
+      for (let i=0;i<columns;i++){
+        const x = i * config.fontSize;
+        const d = drops[i];
+
+        // head: 使用 brightest 顏色，讓每列的頂端字元更顯眼
+        ctx.fillStyle = config.brightHead;
+        ctx.fillText(randChar(), x, d.y);
+
+        // middle: 在 head 之後依序繪製較暗的字元，形成尾巴
+        for (let k=1;k<d.length;k++){
+          const yy = d.y - k * config.fontSize;
+          if (yy < 0) break; // 畫面外就略過
+          // 由頭到尾漸暗：簡單分段處理 (t<0.4 為 midChar，否則 dimChar)
+          const t = k / d.length;
+          if (t < 0.4) ctx.fillStyle = config.midChar;
+          else ctx.fillStyle = config.dimChar;
+          ctx.fillText(randChar(), x, yy);
+        }
+
+        // 更新 Y 位置，若超出畫面則隨機回到上方開始新的掉落
+        d.y += d.speed;
+        if (d.y > canvas.height + Math.random() * 1000) {
+          d.y = -Math.random() * 2000;
+          d.speed = config.speedMin + Math.random() * (config.speedMax - config.speedMin);
+          d.length = 5 + Math.floor(Math.random() * 30);
+        }
+      }
+
+      requestAnimationFrame(draw);
+    }
+
+    // controls: 簡單的鍵盤事件綁定
+    // - Space 鍵：暫停 / 恢復動畫
+    // - R 鍵：重新初始化欄位（重置掉落）
+    addEventListener('keydown', (e) => {
+      if (e.code === 'Space') {
+        running = !running;
+        if (running) draw();
+      }
+      if (e.key === 'r' || e.key === 'R') {
+        init();
+      }
+    });
+
+    // initial: 設定畫布大小並啟動渲染
+    resize();
+    draw();
+  </script>
+</body>
+</html>
